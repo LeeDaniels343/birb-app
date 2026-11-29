@@ -566,6 +566,7 @@ export default async (req, context) => {
       if (inv.shut) return fail(403, inv.shut);
       if (!USERNAME.test(u) || RESERVED.has(u)) return fail(400, "Usernames are 2 to 20 letters, numbers, - or _.");
       if (String(b.passcode || "").length < 6) return fail(400, "Passcodes need at least 6 characters.");
+      if (b.age13 !== true) return fail(400, "BIRB is for people aged 13 and over. Tick the box to say you are.");
       if (await getUser(u)) return fail(409, "That username is taken. Try another.");
       const salt = crypto.randomBytes(16).toString("base64");
       const user = { u, name: String(b.name || u).slice(0, 40), salt, hash: hashPass(String(b.passcode), salt), v: 1, joined: new Date().toISOString(), visibility: isAdmin(u) ? "public" : "friends", avatar: cleanAvatar(b.avatar), fails: 0, lockUntil: 0, friends: [], reqIn: [], reqOut: [], invitedBy: inv.by, suggest: b.suggest === true };
@@ -855,6 +856,31 @@ export default async (req, context) => {
     }
 
     /* feedback from members: ideas, problems, anything else; it goes to Lee */
+    /* a way for anyone, member or not, to reach Lee about their data or anything else. Visitors leave an email so he can reply.
+       To stop floods, a scrambled form of the sender's internet address is counted for the day (never stored with the message). */
+    if (path === "contact" && m === "POST") {
+      const b = await jsonBody(req);
+      if (b.website) return json({ ok: true });
+      const kind = ["privacy", "question", "problem", "other"].includes(b.kind) ? b.kind : "other";
+      const text = String(b.text || "").trim().slice(0, 1500);
+      const email = String(b.email || "").trim().slice(0, 120);
+      if (text.length < 3) return fail(400, "Write a few words first.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(400, "Add an email address so Lee can reply.");
+      const day = new Date().toISOString().slice(0, 10);
+      const ip = (context && context.ip) || req.headers.get("x-nf-client-connection-ip") || "";
+      const who = me ? "u:" + me.u : "ip:" + sha(day + ":" + ip + ":" + (cfg.SESSION_SECRET || "")).slice(0, 16);
+      let over = false;
+      await edit(`contact-rate/${day}`, (r) => { r.all = (r.all || 0) + 1; r[who] = (r[who] || 0) + 1; over = r.all > 60 || r[who] > 4; return r; }, { init: () => ({}) });
+      if (over) return fail(429, "Thanks, Lee has your message. Please wait until tomorrow before sending another.");
+      const old = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10); await store().delete(`contact-rate/${old}`);
+      const item = { id: crypto.randomBytes(6).toString("base64url"), t: new Date().toISOString(), u: me ? me.u : null, name: me ? me.name || me.u : "Visitor", kind, text, email, ua: "", view: "contact" };
+      const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString();
+      await edit("feedback/all", (all) => [item, ...all.filter((x) => x.t > yearAgo)].slice(0, 300), { init: () => [] });
+      const admin = env("ADMIN_USER").toLowerCase();
+      if (admin && (!me || admin !== me.u)) await notify(admin, { kind: "feedback", by: me ? mini(me) : { u: "", name: "A visitor", avatar: null }, fk: kind, text: text.slice(0, 180) });
+      return json({ ok: true });
+    }
+
     if (path === "feedback" && m === "POST") {
       if (!me) return fail(401, "Please sign in.");
       const b = await jsonBody(req), kind = ["idea", "problem", "privacy", "other"].includes(b.kind) ? b.kind : "other";

@@ -1657,6 +1657,7 @@ body.quiet .map-card, body.quiet #crumbs, body.quiet .layers-btn, body.quiet .me
 .sample-chip>span{white-space:nowrap}
 .sample-chip small{font-size:11.5px;color:var(--muted);font-weight:500}
 .who-chip.sample-chip button.primary{width:auto;height:26px;padding:0 13px;border-radius:999px;background:var(--accent);color:#fff;font-size:12.5px;font-weight:600}
+.hp{position:absolute!important;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none}
 </style>
 </head>
 <body>
@@ -7570,7 +7571,7 @@ const Acct = (() => {
   const TOKEN = "birb-token";
   let token = ""; try { token = localStorage.getItem(TOKEN) || ""; } catch (e) {}
   const WELCOMED = "birb-welcomed";
-  let welLive = null, welInvite = null, justJoined = false;
+  let welLive = null, welInvite = null, justJoined = false, ckKind = "privacy", ckSent = false;
   /* once, after joining on a phone: how to put BIRB on the home screen so it opens like an app */
   const A2HS = "birb-a2hs";
   function homeTip() {
@@ -7711,7 +7712,7 @@ const Acct = (() => {
       tx = `<span class="eyebrow">${bs.length === 1 ? "New badge" : "New badges"}</span>${nm} earned ${bs.length === 1 ? `the <b>${esc(bs[0].name)}</b> badge` : `${bs.length} badges: ${andList(bs.map((b) => b.name))}`}.${when}${acts(btn("badges", `See ${esc(nameOf(by))}'s badges`))}`;
     } else if (x.kind === "feedback") {
       cls = " fb";
-      tx = `<span class="eyebrow">Feedback · ${esc({ idea: "an idea", problem: "a problem", privacy: "privacy or data (reply within 30 days)", other: "something else" }[x.fk] || "note")}</span>${nm}: “${esc(x.text || "")}${(x.text || "").length >= 180 ? "…" : ""}”${when}${acts(btn("feedback", "See all feedback"))}`;
+      tx = `<span class="eyebrow">Feedback · ${esc({ idea: "an idea", problem: "a problem", question: "a question", privacy: "privacy or data (reply within 30 days)", other: "something else" }[x.fk] || "note")}</span>${nm}: “${esc(x.text || "")}${(x.text || "").length >= 180 ? "…" : ""}”${when}${acts(btn("feedback", "See all feedback"))}`;
     } else if (x.kind === "intro") {
       const o = x.other || {}, isFr = members.some((m) => m.u === o.u), sent = requests.out.some((q) => q.u === o.u);
       cls = " intro"; lead = Avatar.of(o, nameOf(o));
@@ -8105,6 +8106,7 @@ const Acct = (() => {
     try { Tips.hideCur(); } catch (e) {}
     if (!API) return;
     if (sampling && ["join", "signin", "recover"].includes(v)) endSample({ quiet: true });
+    if (v === "contact") ckSent = false;
     if (v === "join" && !opts.invite && welInvite && welInvite.code && !(draft && draft.invite)) opts = { ...opts, invite: welInvite.code };
     view = v; findRes = null; if (opts.invite) draft = { ...(draft || {}), invite: opts.invite };
     $("acct").hidden = false; render();
@@ -8161,6 +8163,7 @@ const Acct = (() => {
           <div class="fld"><label for="j-name">Your name</label><input id="j-name" autocomplete="nickname" maxlength="40" value="${esc(draft.name || "")}" placeholder="Sam"></div>
           <div class="fld"><label for="j-user">Username</label><input id="j-user" autocomplete="username" maxlength="20" value="${esc(draft.username || "")}" placeholder="sam"><span class="hint">Your link will be ${esc(location.host)}/?who=<span id="j-userp">${esc(draft.username || "…")}</span></span></div>
           <div class="fld"><label for="j-pass">Passcode</label><input id="j-pass" type="password" autocomplete="new-password" placeholder="At least 6 characters"><span class="hint">Don't reuse a password from somewhere else.</span></div>
+          <label class="sg-opt"><input type="checkbox" id="j-age" ${draft.age13 ? "checked" : ""}><span><b>I'm 13 or older</b><small>BIRB is for people aged 13 and over.</small></span></label>
           <label class="sg-opt"><input type="checkbox" id="j-sug" ${draft.suggest === true ? "checked" : ""}><span><b>Suggest me to other birders (optional)</b><small>Off unless you tick it. If you do, others on BIRB can see your name, birb, species count and county, and send you a friend request. Your birds stay private until you accept. You can change this any time in Settings.</small></span></label>
           <div class="err" id="acct-err" role="alert"></div>
           <div class="acts"><span class="switch">Already joined? <button type="button" data-acct="signin">Sign in</button></span><button type="submit" class="primary">Next: build your birb</button></div>
@@ -8216,12 +8219,26 @@ const Acct = (() => {
         ${q("Who can see my birds?", "Only your friends on BIRB, unless you change it in Settings. Home addresses in eBird are tidied to the nearest town before anything is saved. <button type=\"button\" class=\"linkish\" data-acct=\"privacy\">Read how BIRB looks after your data</button>")}
         ${q("How do I put it on my home screen?", "<b>iPhone:</b> open BIRB in Safari, tap the Share button, then <b>Add to Home Screen</b>. You'll sign in once more the first time you open it from there.<br><b>Android:</b> open BIRB in Chrome, tap the ⋮ menu, then <b>Add to Home screen</b> or <b>Install app</b>.")}
         ${q("How do I delete my account?", "Open your profile, then Settings, then <b>Delete my account</b>. Your birds, profile and friendships are removed straight away. You can download a copy first.")}
-        ${q("I found a bug or have an idea", me ? "Lovely. <button type=\"button\" class=\"linkish\" data-acct=\"feedback\">Send it to Lee</button> and he reads every one." : "Lovely. Once you've joined, use <b>Send an idea or report a problem</b> in the ? menu and it goes straight to Lee.")}
+        ${q("Who can join?", "Anyone aged 13 or over with an invite code. Everyone starts on the most private settings, so only friends see your birds.")}
+        ${q("I found a bug or have an idea", me ? "Lovely. <button type=\"button\" class=\"linkish\" data-acct=\"feedback\">Send it to Lee</button> and he reads every one." : "Lovely. <button type=\"button\" class=\"linkish\" data-acct=\"contact\">Contact Lee</button> and he reads every one.")}
         </div>
         <div class="acts"><span></span>${me ? `<button type="button" class="primary" data-acct="profile">Back to your profile</button>` : `<button type="button" class="ghost" data-acct-close>Close</button><button type="button" class="primary" data-sample>Explore a sample birder</button>`}</div>`;
     } else if (view === "privacy") {
       h = `${X}${tabs()}<h2 id="acct-h">Your data and privacy</h2><p class="sub">Here's what BIRB keeps, why, and who can see it, in plain English.</p>${privacyHTML()}
         <div class="acts"><span></span><button type="button" class="primary" data-acct="${me ? "profile" : privFrom === "join" ? "join" : "signin"}">${me ? "Back to your profile" : privFrom === "join" ? "Back to joining" : "OK"}</button></div>`;
+    } else if (view === "contact") {
+      const o = founder(), CK = [["privacy", "My data"], ["question", "A question"], ["problem", "A problem"], ["other", "Other"]];
+      h = ckSent ? `${X}${tabs()}<h2 id="acct-h">Message sent</h2><div class="fb-from">${Avatar.of(o, "")}<p>Thank you. ${esc(nameOf(o))} has your message and will reply by email. For anything about your data, he'll confirm he has it within 30 days, and usually much sooner.</p></div>
+          <div class="acts"><span></span><button type="button" class="primary" ${me ? 'data-acct="profile"' : "data-acct-close"}>OK</button></div>`
+        : `${X}${tabs()}<h2 id="acct-h">Contact Lee</h2>
+        <div class="fb-from">${Avatar.of(o, "")}<p>Questions, requests about your data, or complaints, whether or not you've joined. It goes straight to ${esc(nameOf(o))}, who made BIRB.</p></div>
+        <form id="f-contact" class="stack" novalidate>
+          <div class="fld"><label>What is it about?</label><div class="seg fb-kind" role="radiogroup" aria-label="What is it about?">${CK.map(([k, l]) => `<button type="button" role="radio" data-ck="${k}" aria-checked="${ckKind === k}" aria-pressed="${ckKind === k}">${l}</button>`).join("")}</div></div>
+          <div class="fld"><label for="ck-text">Your message</label><textarea id="ck-text" rows="5" maxlength="1500" placeholder="${ckKind === "privacy" ? "For example: please send me a copy of my data, delete my account, or a worry about how your data is used." : "What would you like to say?"}"></textarea></div>
+          <div class="fld"><label for="ck-email">Your email, so ${esc(nameOf(o))} can reply</label><input id="ck-email" type="email" autocomplete="email" maxlength="120" placeholder="you@example.com"><span class="hint">Only used to reply to this message. It's kept with the message for 12 months, then deleted.</span></div>
+          <input id="ck-web" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true" placeholder="Leave this empty">
+          <div class="err" id="acct-err" role="alert"></div>
+          <div class="acts"><button type="button" class="ghost" ${me ? 'data-acct="profile"' : "data-acct-close"}>Cancel</button><button type="submit" class="primary">Send</button></div></form>`;
     } else if (view === "feedback" && me) {
       const o = founder(), FK = [["idea", "An idea"], ["problem", "A problem"], ["privacy", "Privacy or data"], ["other", "Something else"]];
       h = `${X}${tabs()}<h2 id="acct-h">Send feedback</h2>
@@ -8338,7 +8355,7 @@ const Acct = (() => {
         ${DEVSITE ? `<div class="dc"><div class="dc-h"><b>Sample members</b><button type="button" data-adm-seed>Add sample members</button></div><p class="dc-sum">Dev copy only. Adds eight made-up birders with sample birds (four in the UK, two in Spain, two in Greece), so suggestions, the Flock and new features have something to show. Pressing it again resets them.</p><p class="ok" id="seed-out" role="status"></p></div>` : ""}
         <div class="dc adm-intro" id="adm-intro"><div class="dc-h"><b>Introduce two members</b></div><p class="dc-sum">Each gets a suggestion to connect. Nobody is added until they say yes.</p><p class="hint">Loading members…</p></div>
         <div id="adm" class="stack"><p class="hint">${birbLoad("Loading members…")}</p></div>
-        <div class="fr-sec">Feedback from members</div><div id="adm-fb"><p class="hint">Loading…</p></div>
+        <div class="fr-sec">Feedback and messages</div><div id="adm-fb"><p class="hint">Loading…</p></div>
         <div class="fr-sec">Problem reports, last 14 days</div><p class="hint" style="margin:0 0 6px">Anonymous notes the app sends when something goes wrong, with the phone type.</p><div id="adm-rep"><p class="hint">Loading…</p></div>`;
     } else { view = me ? "profile" : "signin"; return render(); }
     el.innerHTML = h; countIn(el);
@@ -8352,20 +8369,20 @@ const Acct = (() => {
   function privacyHTML() {
     const sec = (t, b) => `<div class="pv"><b>${t}</b><p>${b}</p></div>`;
     const lee = esc(nameOf(founder()) || "Lee");
-    const ask = PRIVACY_EMAIL ? `email <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>${me ? `, or use “Send an idea or report a problem” in the ? menu and pick “Privacy or data”` : ""}`
-      : `use “Send an idea or report a problem” in the ? menu and pick “Privacy or data”, or ask the friend who invited you to pass a message on`;
+    const ask = `use the <button type="button" class="linkish" data-acct="contact">Contact Lee form</button>, which works whether or not you've joined${PRIVACY_EMAIL ? `, or email <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>` : ""}`;
     return `<div class="pv-list">
       ${sec("Who runs BIRB", `BIRB is a free app ${lee} runs from the UK as a hobby, with no adverts and no money involved. ${lee} decides what the app keeps and is responsible for looking after it (in data protection terms, he's the controller). To get in touch, ${ask}.`)}
-      ${sec("What's kept", "Your username, display name and birb, your privacy and suggestion settings, your friends list and friend requests, your notifications and reactions, the badges you earn, which invite code you joined with, any feedback you send, and your eBird sightings. From your eBird file only the columns the map needs are kept: the bird, the place, the date and time, and the count. Your passcode and recovery phrase are scrambled before they're saved, so nobody can read them, " + lee + " included.")}
+      ${sec("What's kept", "Your username, display name and birb, your privacy and suggestion settings, your friends list and friend requests, your notifications and reactions, the badges you earn, which invite code you joined with, any feedback or messages you send (with the email you give, if you use the Contact Lee form), and your eBird sightings. From your eBird file only the columns the map needs are kept: the bird, the place, the date and time, and the count. Your passcode and recovery phrase are scrambled before they're saved, so nobody can read them, " + lee + " included.")}
       ${sec("Why it's kept, and the legal basis", "To run the app you joined: showing your birds on the map, in Habitat world and in your Collection, and sharing them with the people you choose (this is needed to provide BIRB to you). Suggesting you to other birders only happens if you say yes, and you can take that back any time in Settings (your consent). Problem reports, sign-in protection and the data check keep BIRB working and safe (" + lee + "'s legitimate interest in running it properly). Nothing is used for adverts, sold or used for anything else.")}
       ${sec("Home spots", "Any place in your file that looks like a home, such as a street address (in the UK or elsewhere in Europe) or a name like \"Back garden\", \"Balcony\" or \"Mi jardín\", is renamed to the nearest town (like \"Near Hindley\"), moved to about a kilometre away, and has its eBird checklist link removed, before anything is saved.")}
       ${sec("Who sees your birds", "You choose in Settings: only your friends (the default), anyone with your link, or only you. You start out as friends with whoever invited you, and with " + lee + ", so they can see your birds and you can see theirs. You can remove either of them. Friends of your friends can't see your birds. Birds you hide don't show to anyone. When you add new birds or earn a badge, your friends get a note in their notifications.")}
       ${sec("Birders to meet", "This is off unless you turn it on. If you do, other members can see your name, birb, species count and the county where most of your sightings are, plus how many birds you have in common, and can send you a friend request. Your sightings stay private until you accept. " + lee + " can also introduce two members to each other, which sends each a suggestion and nothing more.")}
       ${sec(`What ${lee} can see`, `As the person running BIRB, ${lee} sees a list of members with each name, username, birb, species count, join date, invite code and privacy setting, plus any feedback you send. He sees your actual birds only if you share them with him, like any friend. He also runs a check that looks through everyone's account and bird file for problems, such as a friendship that only works one way, and fixes them. That check reports counts, not your sightings.`)}
       ${sec("Where it's stored", "BIRB runs on Netlify, a US company. Your account and birds are stored and handled on Netlify's servers in the United States. Sending data from the UK to the US is covered by Netlify's data processing terms, which include the UK's International Data Transfer Addendum. Like any web host, Netlify also sees your device's internet address when you use BIRB, and keeps its own short-lived server logs.")}
-      ${sec("How long it's kept", "Your account and birds stay until you delete your account, and then they go straight away. The copy kept so you can undo an upload lasts 30 minutes. Notifications keep your 60 most recent. Feedback is kept for 12 months, or until you delete your account. Problem reports are cleared after 14 days.")}
+      ${sec("How long it's kept", "Your account and birds stay until you delete your account, and then they go straight away. The copy kept so you can undo an upload lasts 30 minutes. Notifications keep your 60 most recent. Feedback, and messages sent with the Contact Lee form along with the email you give, are kept for 12 months (feedback goes sooner if you delete your account). Problem reports are cleared after 14 days.")}
       ${sec("On your device", "BIRB keeps a few things in your browser's own storage: your sign-in, so you stay signed in; your settings, like night mode, lite mode and the view you were on; which tips and notes you've already seen; and a list of bird photo links, so photos load faster. None of it is used to track you, and there are no tracking cookies. Clearing this site's data in your browser removes it all and signs you out.")}
       ${sec("Other services", "BIRB's fonts and code come from BIRB itself. A few things load from other services as you use it: map tiles from OpenFreeMap, hill shading from Amazon's open terrain tiles, and bird photos from iNaturalist. Like any website, they see your device's internet address when they send these, but never your account or your birds. Links to xeno-canto and Wikipedia only open if you tap them. Europe's region and province shapes are © EuroGeographics for the administrative boundaries (Eurostat GISCO), European town names come from GeoNames (CC BY 4.0), Spain's municipalities from Spain's national mapping agency, IGN (CC BY 4.0), Greece's from the Hellenic Statistical Authority (ELSTAT) via the lctools package by Stamatis Kalogirou, and Northern Ireland's wards from OSNI (Open Government Licence).")}
+      ${sec("Age", `BIRB is for people aged 13 and over, and everyone confirms this when they join. Because some members may be under 18, BIRB starts everyone on its most private settings: your birds are seen only by your friends, and you're not suggested to anyone unless you choose to be. If you think someone under 13 has joined, please tell ${lee} and he'll remove the account.`)}
       ${sec("Problem reports", `If something goes wrong in the app, it sends ${lee} an anonymous note: the error, the type of phone and browser, and its graphics chip. No name, birds or places.`)}
       ${sec("Your rights", `You can download your data or delete your account at any time from Settings. You can also ask ${lee} for a copy of everything BIRB holds about you, to correct something, to delete it, to limit or object to how it's used, or to have it in a form you can take elsewhere. ${lee} will reply within a month.`)}
       ${sec("Complaints", `If you're unhappy with how your data is handled, please tell ${lee} first (see "Who runs BIRB" for how). He'll confirm he's received it within 30 days, look into it, and tell you what he found and what he's done. You can also complain to the Information Commissioner's Office at ico.org.uk or on 0303 123 1113.`)}
@@ -9003,8 +9020,8 @@ const Acct = (() => {
   async function loadFeedback() {
     const box = $("adm-fb"); if (!box) return;
     const r = await call("admin/feedback"); if (!r.ok) { box.innerHTML = `<p class="err">${esc(r.error)}</p>`; return; }
-    const L = { idea: "Idea", problem: "Problem", privacy: "Privacy · reply in 30 days", other: "Other" };
-    box.innerHTML = r.data.feedback.length ? r.data.feedback.slice(0, 60).map((x) => `<div class="rep fb-item"><div class="rep-h"><span class="rep-k k-${x.kind === "problem" ? "error" : "fb"}">${L[x.kind] || "Other"}</span><b>${esc(x.name)} <span class="hint">@${esc(x.u)}</span></b><small>${esc(ago(x.t))}</small></div><p class="fb-text">${esc(x.text)}</p>${x.ua ? `<div class="rep-d"><span>${esc(shortUA(x.ua))}${x.view ? ` · on ${esc(x.view)}` : ""}</span></div>` : ""}</div>`).join("")
+    const L = { idea: "Idea", problem: "Problem", question: "Question", privacy: "Privacy · reply in 30 days", other: "Other" };
+    box.innerHTML = r.data.feedback.length ? r.data.feedback.slice(0, 60).map((x) => `<div class="rep fb-item"><div class="rep-h"><span class="rep-k k-${x.kind === "problem" ? "error" : "fb"}">${L[x.kind] || "Other"}</span><b>${esc(x.name)}${x.u ? ` <span class="hint">@${esc(x.u)}</span>` : ""}</b><small>${esc(ago(x.t))}</small></div><p class="fb-text">${esc(x.text)}</p>${x.email ? `<div class="rep-d"><span>Reply to <a href="mailto:${esc(x.email)}?subject=${encodeURIComponent("Your message about BIRB")}">${esc(x.email)}</a></span></div>` : ""}${x.ua ? `<div class="rep-d"><span>${esc(shortUA(x.ua))}${x.view ? ` · on ${esc(x.view)}` : ""}</span></div>` : ""}</div>`).join("")
       : `<p class="hint">No feedback yet.</p>`;
   }
   async function loadReports() {
@@ -9142,7 +9159,7 @@ const Acct = (() => {
     if (t.closest("[data-sug-yes]")) { await setSuggest(true); return; }
     if (t.closest("[data-sug-no]")) { await setSuggest(false); return; }
     if (!$("bell-card").hidden && !t.closest("#bell-card")) closeBell();
-    if (t.closest("[data-feedback]")) { try { setHelp(false); } catch (x) {} if (me) open("feedback"); else open("signin"); return; }
+    if (t.closest("[data-feedback]")) { try { setHelp(false); } catch (x) {} if (me) open("feedback"); else open("contact"); return; }
     if (t.closest("[data-night-help]")) { try { setHelp(false); } catch (x) {} $("bell-card").hidden = true; $("bell-btn").setAttribute("aria-expanded", "false"); nightNote(""); return; }
     if (!$("wel-pop").hidden) {
       if (t === $("wel-pop") || t.closest("[data-wel-close]")) { closeWel(); return; }
@@ -9220,6 +9237,7 @@ const Acct = (() => {
     if (t.closest("[data-fl-map]")) { close(); await showFlock(); return; }
     if (t.closest("[data-acct-badges]")) { close(); setView("collection"); Badges.setMode("badges"); return; }
     if (t.closest("[data-go-journey]")) { close(); setView("collection"); Badges.setMode("journey"); return; }
+    const ck = t.closest("[data-ck]"); if (ck) { const txt = $("ck-text").value, em = $("ck-email").value; ckKind = ck.dataset.ck; render(); $("ck-text").value = txt; $("ck-email").value = em; return; }
     const fk = t.closest("[data-fbk]"); if (fk) { const txt = $("fb-text").value; fbKind = fk.dataset.fbk; render(); $("fb-text").value = txt; $("fb-n").textContent = `${txt.length} / 1500`; return; }
     if (t.closest("[data-upd-ebird]")) { try { localStorage.setItem(UPD(), String(Date.now())); } catch (x) {} window.open("https://ebird.org/downloadMyData", "_blank", "noopener"); render(); return; }
     if (t.closest("[data-upd-paste]")) {
@@ -9243,7 +9261,7 @@ const Acct = (() => {
       view = "profile"; render(); paintChrome(); return;
     }
     const go = t.closest("[data-acct]"); if (go) {
-      if (go.dataset.acct === "privacy") { privFrom = view; if (view === "join" && $("f-join")) draft = { ...draft, invite: $("j-inv").value, name: $("j-name").value, username: $("j-user").value, suggest: $("j-sug") ? $("j-sug").checked : false }; }
+      if (go.dataset.acct === "privacy") { privFrom = view; if (view === "join" && $("f-join")) draft = { ...draft, invite: $("j-inv").value, name: $("j-name").value, username: $("j-user").value, suggest: $("j-sug") ? $("j-sug").checked : false, age13: !!($("j-age") && $("j-age").checked) }; }
       if (go.dataset.acct === "join") joinStep = me ? 3 : 1; if (go.dataset.acct === "avatar") draft = { avatar: Avatar.norm(me && me.avatar) }; view = go.dataset.acct; notice = ""; render(); return; }
     const vu = t.closest("[data-view-u]"); if (vu) { openMember(vu.dataset.viewU); return; }
     const fr = t.closest("[data-fr]"); if (fr) { fr.disabled = true; await friendAct(fr.dataset.fr, fr.dataset.u); return; }
@@ -9344,12 +9362,13 @@ const Acct = (() => {
     const btn = f.querySelector("[type=submit]");
     if (f.id === "f-join") {
       const invite = $("j-inv").value.trim(), name = $("j-name").value.trim(), username = $("j-user").value.trim().toLowerCase(), passcode = $("j-pass").value;
-      Object.assign(draft, { invite, name, username, suggest: $("j-sug") ? $("j-sug").checked : false });
+      Object.assign(draft, { invite, name, username, suggest: $("j-sug") ? $("j-sug").checked : false, age13: !!($("j-age") && $("j-age").checked) });
       if (!invite) return err("Enter the invite code your friend sent you.");
       if (!name) return err("Enter the name you'd like people to see.");
       if (!/^[a-z0-9_-]{2,20}$/.test(username)) return err("Usernames are 2 to 20 letters, numbers, - or _.");
       if (passcode.length < 6) return err("Passcodes need at least 6 characters.");
-      btn.disabled = true; const r = await call("join", { method: "POST", body: { invite, name, username, passcode, avatar: draft.avatar, suggest: draft.suggest !== false } }); btn.disabled = false;
+      if (!draft.age13) return err("BIRB is for people aged 13 and over. Tick the box to say you are.");
+      btn.disabled = true; const r = await call("join", { method: "POST", body: { invite, name, username, passcode, avatar: draft.avatar, suggest: draft.suggest === true, age13: true } }); btn.disabled = false;
       if (!r.ok) return err(r.error);
       await afterAuth(r); justJoined = true; joinStep = 2; phrase = r.data.recovery || ""; phraseNext = "join";
       if (phrase) { view = "phrase"; render(); } else render();
@@ -9383,6 +9402,13 @@ const Acct = (() => {
       btn.disabled = true; const r = await call("recovery", { method: "POST", body: { passcode: $("pn-pass").value } }); btn.disabled = false;
       if (!r.ok) return err(r.error);
       me = r.data.me; phrase = r.data.recovery; phraseNext = "profile"; view = "phrase"; render();
+    } else if (f.id === "f-contact") {
+      const text = $("ck-text").value.trim(), email = $("ck-email").value.trim();
+      if (text.length < 3) return err("Write a few words first.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err("Add an email address so Lee can reply.");
+      btn.disabled = true; const r = await call("contact", { method: "POST", body: { kind: ckKind, text, email, website: $("ck-web").value } }); btn.disabled = false;
+      if (!r.ok) return err(r.error);
+      ckSent = true; ckKind = "privacy"; render();
     } else if (f.id === "f-feedback") {
       const text = $("fb-text").value.trim();
       if (text.length < 3) return err("Write a few words first.");
