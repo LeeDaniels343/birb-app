@@ -1007,6 +1007,15 @@ body.night .mapwrap::after { background: radial-gradient(ellipse at 50% 45%, tra
 .basemap-note button { justify-self: start; background: #fff; color: #8a3c14; border: 1px solid #f0c9ad; padding: 3px 8px; font-size: 12px; }
 .maplibregl-ctrl-group { box-shadow: 0 1px 3px rgba(0,0,0,.12) !important; }
 .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+.bload { display: inline-flex; align-items: center; gap: 12px; }
+.bload-b { position: relative; width: 30px; height: 30px; flex: none; }
+.bload-b > i { display: grid; place-items: center; width: 100%; height: 100%; transform-origin: 50% 100%; animation: bHop 0.9s ease-in-out infinite; }
+.bload-b > i > svg, .bload-b > i > .av { width: 30px; height: 30px; }
+.bload-b::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 20px; height: 4px; margin-left: -10px; border-radius: 50%; background: rgba(0,0,0,.16); animation: bShadow 0.9s ease-in-out infinite; }
+body.night .bload-b::after { background: rgba(0,0,0,.4); }
+@keyframes bHop { 0%, 100% { transform: translateY(0) scale(1.08, .9); } 22% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-10px) scale(.95, 1.06); } 78% { transform: translateY(0) scale(1, 1); } }
+@keyframes bShadow { 0%, 22%, 78%, 100% { transform: scaleX(1); opacity: 1; } 50% { transform: scaleX(.55); opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .bload-b > i, .bload-b::after { animation: none; } }
 @media (max-width: 760px) {
   .panel { border-right: 0; }
   .panel > section, header.head, footer.credit { padding-left: 16px; padding-right: 16px; }
@@ -1742,7 +1751,7 @@ body.quiet .map-card, body.quiet #crumbs, body.quiet .layers-btn, body.quiet .me
     <button type="button" data-view="podium" aria-pressed="false" title="Your most-heard birds on podiums (P)">Podium</button>
     <button type="button" data-view="collection" aria-pressed="false" title="Your collection of UK birds (C)">Birds</button>
   </div>
-  <div id="map" aria-label="3D map of sightings by county"><div class="loading">Drawing the map…</div></div>
+  <div id="map" aria-label="3D map of sightings by county"><div class="loading"><span class="bload"><span class="bload-b"><i><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 21.5 1.5 24l5.2.4z" fill="#3f8fae"/><ellipse cx="15" cy="19" rx="10" ry="8.5" fill="#5ab8d8"/><ellipse cx="17" cy="21.5" rx="6.2" ry="5" fill="#eaf6f9"/><circle cx="20.5" cy="11.5" r="6.5" fill="#5ab8d8"/><path d="M26.4 11 31 12.4 26.4 14z" fill="#f0a64a"/><circle cx="22.4" cy="10.4" r="1.4" fill="#1d2b30"/><path d="M11 18.5c2.4-2.6 6-2.8 8.4-.6-3 .2-5.6 1.4-7.4 3.4z" fill="#3f8fae"/><path d="M13 27.2v2.6M17.5 27.2v2.6" stroke="#f0a64a" stroke-width="1.4" stroke-linecap="round"/></svg></i></span><span>Drawing the map…</span></span></div></div>
   <div class="empty-card" id="empty-card" hidden></div>
   <div class="basemap-note" id="basemap-note" hidden>
     <span>The detailed map couldn't load, so this is the simple map.</span>
@@ -2517,6 +2526,41 @@ let staticLayers = [], animOn = false;
 let riseKey = "", riseT0 = 0, riseRaf = 0;
 const VIZ_T0 = performance.now();
 const REDUCE_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* numbers tick up to their new value instead of jumping, starting from whatever that number last showed */
+const COUNT_LAST = new Map(), COUNT_RUN = new Map();
+function countTo(el, n, { key, suffix = "", dur = 700 } = {}) {
+  if (!el) return;
+  key = key || el.id;
+  let from = COUNT_LAST.has(key) ? COUNT_LAST.get(key) : 0;
+  const fmt = (v) => Math.round(v).toLocaleString("en-GB") + suffix;
+  /* a number on a tab that isn't showing waits, and counts up when its tab comes into view */
+  if (!REDUCE_MOTION && !(el.offsetWidth || el.offsetHeight || el.getClientRects().length)) { el.textContent = fmt(n); el.dataset.pend = "1"; el.dataset.n = n; el.dataset.count = key; if (suffix) el.dataset.suffix = suffix; return; }
+  delete el.dataset.pend;
+  COUNT_LAST.set(key, n);
+  /* drawn again mid-count: carry on counting in the new element */
+  const run = COUNT_RUN.get(key);
+  if (run) { if (run.to === n) { run.el = el; el.textContent = fmt(run.cur); return; } from = run.cur; }
+  if (REDUCE_MOTION || from === n || !isFinite(n)) { COUNT_RUN.delete(key); el.textContent = fmt(n); return; }
+  const r = { el, to: n, cur: from, t0: performance.now() };
+  COUNT_RUN.set(key, r); el.textContent = fmt(from);
+  const step = (now) => {
+    if (COUNT_RUN.get(key) !== r) return;
+    const k = Math.min(1, Math.max(0, (now - r.t0) / dur)), e = 1 - (1 - k) ** 3; r.cur = from + (n - from) * e;
+    if (r.el.isConnected) r.el.textContent = fmt(r.cur);
+    if (k < 1) requestAnimationFrame(step); else COUNT_RUN.delete(key);
+  };
+  requestAnimationFrame(step);
+}
+function countPending() { requestAnimationFrame(() => document.querySelectorAll("[data-pend]").forEach((el) => { if (el.offsetWidth || el.offsetHeight) countTo(el, +el.dataset.n, { key: el.dataset.count, suffix: el.dataset.suffix || "" }); })); }
+function countIn(root) { if (root) root.querySelectorAll("[data-count]").forEach((el) => countTo(el, +el.dataset.n, { key: el.dataset.count, suffix: el.dataset.suffix || "" })); }
+const cnt = (key, n) => `<b data-count="${key}" data-n="${n}">${n}</b>`;
+/* while something loads, your birb hops beside the words (a little blue birb before you've signed in) */
+const BIRB_LOAD = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 21.5 1.5 24l5.2.4z" fill="#3f8fae"/><ellipse cx="15" cy="19" rx="10" ry="8.5" fill="#5ab8d8"/><ellipse cx="17" cy="21.5" rx="6.2" ry="5" fill="#eaf6f9"/><circle cx="20.5" cy="11.5" r="6.5" fill="#5ab8d8"/><path d="M26.4 11 31 12.4 26.4 14z" fill="#f0a64a"/><circle cx="22.4" cy="10.4" r="1.4" fill="#1d2b30"/><path d="M11 18.5c2.4-2.6 6-2.8 8.4-.6-3 .2-5.6 1.4-7.4 3.4z" fill="#3f8fae"/><path d="M13 27.2v2.6M17.5 27.2v2.6" stroke="#f0a64a" stroke-width="1.4" stroke-linecap="round"/></svg>';
+function birbLoad(text) {
+  let b = BIRB_LOAD;
+  try { const me = typeof Acct !== "undefined" && Acct.me; if (me && me.avatar) b = Avatar.html(me.avatar); } catch (e) {}
+  return `<span class="bload"><span class="bload-b"><i>${b}</i></span><span>${esc(text)}</span></span>`;
+}
 const vizAnimated = () => !LITE && viewState.zoom >= MODEL_ZOOM && viz.clusters.length > 0 && !REDUCE_MOTION;
 function setAllLayers() {
   const t = REDUCE_MOTION ? 0 : (performance.now() - VIZ_T0) / 1000;
@@ -4424,7 +4468,8 @@ function renderStats(rows) {
     ? `<span>Newest additions to your list</span>` + newest.map((s) => `<div class="lifer"><span><span class="swatch" style="display:inline-block;margin-right:6px;background:${famColour(s.family)}"></span><b>${esc(s.name)}</b></span><span>${esc(fmtDate(s.first))}</span></div>`).join("")
     : "";
   const f = activeFilters();
-  $("open-summary").innerHTML = `${sp.length} species · ${new Set(rows.map((d) => d.locId)).size} places${f.length ? " shown" : ""}<span class="lg"> · tap for details</span>`;
+  $("open-summary").innerHTML = `<span data-count="top-sp" data-n="${sp.length}">${sp.length}</span> species · <span data-count="top-pl" data-n="${new Set(rows.map((d) => d.locId)).size}">${new Set(rows.map((d) => d.locId)).size}</span> places${f.length ? " shown" : ""}<span class="lg"> · tap for details</span>`;
+  countIn($("open-summary"));
   renderChips();
 }
 function renderSpecies() {
@@ -4607,7 +4652,7 @@ const Coll = (() => {
     const W = wallFor(reg), r = R(), inW = new Set(W.map((w) => w[1]));
     const got = W.filter((w) => heard.has(w[1])).length, regular = W.filter((w) => w[3] === 1), gotReg = regular.filter((w) => heard.has(w[1])).length;
     const extra = [...heard.keys()].filter((k) => !inW.has(k)).length;
-    $("coll-sum").innerHTML = `<b>${got}</b> of ${W.length} ${esc(r.name)} birds heard${flockOn() ? " by the flock" : ""}`;
+    $("coll-sum").innerHTML = `${cnt("coll-" + r.name, got)} of ${W.length} ${esc(r.name)} birds heard${flockOn() ? " by the flock" : ""}`; countIn($("coll-sum"));
     $("coll-sub").textContent = `${gotReg} of ${regular.length} seen in ${r.long} this past year` + (extra ? ` · ${extra} more not on the ${r.name} list` : "");
     $("coll-pct").textContent = Math.round((got / W.length) * 100) + "%";
     $("coll-ring").setAttribute("stroke-dasharray", `${((2 * Math.PI * 30 * got) / W.length).toFixed(1)} 999`);
@@ -5272,7 +5317,7 @@ const Badges = (() => {
   function journey() {
     const box = $("journey"); if (!box || box.hidden) return;
     const src = source();
-    if (src && src.wait) { box.innerHTML = `<p class="hint bd-wait">Loading your journey…</p>`; return; }
+    if (src && src.wait) { box.innerHTML = `<p class="hint bd-wait">${birbLoad("Loading your journey…")}</p>`; return; }
     if (!src || !src.recs.length) { box.innerHTML = `<div class="bd-empty">${svgIc("star")}<h3>Your journey</h3><p>Add your eBird export in Your profile and you'll see how far you've come.</p></div>`; return; }
     const all = list(src), byId = new Map(all.map((b) => [b.id, b]));
     const who = src.who, mine = src.mine;
@@ -5326,7 +5371,7 @@ const Badges = (() => {
     if (mode === "journey") { journey(); return; }
     const box = $("badges"); if (!box || box.hidden) return;
     const src = source();
-    if (src && src.wait) { box.innerHTML = `<p class="hint bd-wait">Loading your badges…</p>`; return; }
+    if (src && src.wait) { box.innerHTML = `<p class="hint bd-wait">${birbLoad("Loading your badges…")}</p>`; return; }
     if (!src || !src.recs.length) {
       box.innerHTML = `<div class="bd-empty">${svgIc("star")}<h3>Badges</h3><p>${Acct.me ? "Add your eBird export in Your profile and your badges will appear here." : "Sign in and add your eBird export to start earning badges."}</p></div>`;
       return;
@@ -5341,7 +5386,7 @@ const Badges = (() => {
     const whoName = src.who ? (src.mine ? "Your" : `${esc(nameOf(src.who))}'s`) : "";
     let html = `<div class="bd-hero">
       <svg class="coll-ring" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="${R}" fill="none" stroke="var(--line)" stroke-width="8"/><circle cx="36" cy="36" r="${R}" fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round" transform="rotate(-90 36 36)" stroke-dasharray="${((C * got.length) / all.length).toFixed(1)} 999"/><text x="36" y="42" text-anchor="middle">${got.length}</text></svg>
-      <div class="coll-title"><h2>${whoName ? whoName + " badges" : "Badges"}</h2><p><b>${got.length}</b> of ${all.length} earned</p>${lastGot ? `<p class="coll-sub">Last earned · ${esc(lastGot.name)}, ${esc(when(lastGot.date))}</p>` : ""}</div>
+      <div class="coll-title"><h2>${whoName ? whoName + " badges" : "Badges"}</h2><p>${cnt("bd-got", got.length)} of ${all.length} earned</p>${lastGot ? `<p class="coll-sub">Last earned · ${esc(lastGot.name)}, ${esc(when(lastGot.date))}</p>` : ""}</div>
       ${close.length ? `<div class="bd-next"><span class="lab">Closest</span>${close.map((b) => `<button type="button" class="bd-nx" data-bd="${esc(b.id)}"><b>${esc(b.name)}</b><small>${esc(nextLine(b))}</small><span class="bar"><i style="width:${Math.round((b.have / b.need) * 100)}%;background:${b.col || FAM.get(b.fam).col}"></i></span></button>`).join("")}</div>` : ""}
     </div>`;
     for (const f of FAMS) {
@@ -5357,7 +5402,7 @@ const Badges = (() => {
         ${more > 0 ? `<button type="button" class="bd-more" data-bd-fam="${f.id}">Show all ${items0.length}</button>` : openFams.has(f.id) && items0.length > 8 ? `<button type="button" class="bd-more" data-bd-fam="${f.id}">Show fewer</button>` : ""}</section>`;
     }
     html += `<p class="coll-note">Badges come from the birds in ${src.mine ? "your" : "the"} eBird export, so they're the same on every device. Each one shows the date of the sighting that earned it.${src.mine ? " Tap one you've earned to pin it to your profile, where your friends can see it." : ""}</p>`;
-    box.innerHTML = html;
+    box.innerHTML = html; countIn(box);
     Photos.fill(box);
     paintDot();
     if (src.mine && me && fresh.size) setTimeout(() => { putL(NEWK(me.u), []); paintDot(); }, 400);
@@ -5415,7 +5460,8 @@ const Badges = (() => {
   }
 
   /* ---------- the Collection / Badges switch ---------- */
-  function setMode(m) {
+  function setMode(m) { setModeInner(m); countPending(); }
+  function setModeInner(m) {
     mode = m === "badges" || m === "journey" ? m : "wall";
     $("coll-main").hidden = mode !== "wall";
     $("badges").hidden = mode !== "badges";
@@ -6977,11 +7023,11 @@ const Podium = (() => {
     $("pod-spark").innerHTML = wk.map((v, i) => `<i class="${i >= wk.length - inW ? "in" : ""}" style="height:${Math.max(6, Math.round((v / mx) * 100))}%" title="${v}"></i>`).join("");
     $("pod-sp0").textContent = "12 weeks ago";
     const allIn = (() => { const w2 = winFor(todayIso()); let n = 0; for (const d of filtered()) if (d.date <= w2.hi && (!w2.lo || d.date >= w2.lo)) n++; return n; })();
-    $("pod-days").textContent = b.d; $("pod-places").textContent = b.p; $("pod-share").textContent = `${Math.max(1, Math.round((b.t / Math.max(1, allIn)) * 100))}%`;
+    countTo($("pod-days"), b.d); countTo($("pod-places"), b.p); countTo($("pod-share"), Math.max(1, Math.round((b.t / Math.max(1, allIn)) * 100)), { suffix: "%" });
     $("pod-name").textContent = b.n;
     const pic = $("pod-pic"); if (pic.dataset.sci !== b.s) { pic.dataset.sci = b.s; pic.innerHTML = Photos.slot(b.s, "ph-thumb", speciesColour.get(b.n) || famColour(b.fam)); Photos.fill(pic); }
     const md = $("pod-medal"); md.textContent = b.rank; md.style.background = b.rank <= 3 ? MEDAL[b.rank - 1] : "var(--line)"; md.style.color = b.rank <= 3 ? "#3d2a08" : "var(--ink)";
-    $("pod-times").textContent = b.t; $("pod-times-l").textContent = b.t === 1 ? "time" : "times";
+    countTo($("pod-times"), b.t); $("pod-times-l").textContent = b.t === 1 ? "time" : "times";
     $("pod-prev").disabled = cur === 0;
     $("pod-next").innerHTML = cur === list.length - 1 ? "Back to the top" : "Next";
     const dots = $("pod-dots"); dots.innerHTML = list.length <= 12 ? list.map((_, i) => `<i class="${i === cur ? "on" : ""}"></i>`).join("") : `<span>${cur + 1} / ${list.length}</span>`;
@@ -7092,7 +7138,7 @@ const Podium = (() => {
 
 let viewMode = "map";
 function setView(v) {
-  viewMode = v;
+  viewMode = v; countPending();
   setTools(false);
   const on = v === "world", co = v === "collection", pd = v === "podium";
   document.body.classList.toggle("world-on", on || pd);
@@ -8145,12 +8191,12 @@ const Acct = (() => {
         ${notice ? `<p class="ok${newDayCard ? " nd-small" : ""}" role="status">${notice}</p>` : ""}
         ${firstUp ? `<button type="button" class="primary see-birds" data-acct-close>See my birds on the map</button>` : ""}
         ${!me.hasRecovery ? `<div class="pv2-warn">${ICO.key}<span>Add a recovery phrase, so you can reset your passcode yourself</span><button type="button" data-acct="phrase-new">Set up</button></div>` : ""}
-        ${b ? `<div class="pv2-stats"><span><b>${b.species}</b>species</span><span><b>${b.places}</b>places</span><span><b>${b.rows}</b>sightings</span><button type="button" data-acct-badges><b>${nB}</b>${nB === 1 ? "badge" : "badges"}</button></div>
+        ${b ? `<div class="pv2-stats"><span>${cnt("pv-sp", b.species)}species</span><span>${cnt("pv-pl", b.places)}places</span><span>${cnt("pv-rows", b.rows)}sightings</span><button type="button" data-acct-badges>${cnt("pv-bd", nB)}${nB === 1 ? "badge" : "badges"}</button></div>
           <div class="pv2-uk"><span class="bar"><i id="pv2-ukbar" style="width:${Math.min(100, ukPct)}%"></i></span><span class="t"><b id="pv2-uk">${ukPct}%</b> of the UK list heard</span></div>` : ""}
         ${tierHTML()}
         ${nB && shelf.length ? `<div class="pv2-sec pv2-sech"><span>${(me.pins || []).length ? "Pinned badges" : "Latest badges"}</span><button type="button" class="linkish" data-acct-badges>See all ${nB} ›</button></div>
           <div class="pv2-shelf">${shelf.map((x) => `<span title="${esc(x.name)}">${Badges.medal(x, 46)}</span>`).join("")}</div>` : ""}
-        ${b ? `<div class="pv2-sec">Most heard</div><div class="pv2-top" id="pv2-top"><span class="hint">Loading…</span></div>
+        ${b ? `<div class="pv2-sec">Most heard</div><div class="pv2-top" id="pv2-top"><span class="hint">${birbLoad("Loading…")}</span></div>
           <button type="button" class="primary pv2-main" data-show-me>${ICO.map}<span>Show my birds on the map</span></button>`
         : `<div style="margin:14px 0">${uploadHTML()}</div>`}
         <div class="pv2-group">
@@ -8194,11 +8240,11 @@ const Acct = (() => {
         <div class="dc" id="adm-dc"><div class="dc-h"><b>Data check</b><button type="button" data-adm-check>Check everyone's data</button></div><p class="dc-sum">Looks through every member's account and bird file for anything out of step. Checking changes nothing.</p></div>
         ${DEVSITE ? `<div class="dc"><div class="dc-h"><b>Sample members</b><button type="button" data-adm-seed>Add sample members</button></div><p class="dc-sum">Dev copy only. Adds eight made-up birders with sample birds (four in the UK, two in Spain, two in Greece), so suggestions, the Flock and new features have something to show. Pressing it again resets them.</p><p class="ok" id="seed-out" role="status"></p></div>` : ""}
         <div class="dc adm-intro" id="adm-intro"><div class="dc-h"><b>Introduce two members</b></div><p class="dc-sum">Each gets a suggestion to connect. Nobody is added until they say yes.</p><p class="hint">Loading members…</p></div>
-        <div id="adm" class="stack"><p class="hint">Loading members…</p></div>
+        <div id="adm" class="stack"><p class="hint">${birbLoad("Loading members…")}</p></div>
         <div class="fr-sec">Feedback from members</div><div id="adm-fb"><p class="hint">Loading…</p></div>
         <div class="fr-sec">Problem reports, last 14 days</div><p class="hint" style="margin:0 0 6px">Anonymous notes the app sends when something goes wrong, with the phone type.</p><div id="adm-rep"><p class="hint">Loading…</p></div>`;
     } else { view = me ? "profile" : "signin"; return render(); }
-    el.innerHTML = h;
+    el.innerHTML = h; countIn(el);
     if ($("abld-stage")) mountBuilder();
     if (view === "admin") { loadAdmin(); loadReports(); loadFeedback(); }
     if (view === "profile" && me && me.birds) fillTop();
@@ -8800,7 +8846,7 @@ const Acct = (() => {
         <div class="mem-tier">${Tier.chip(m)}</div>
         <p class="hint" style="margin:2px 0 0">${m.joined ? `Joined ${esc(ago(m.joined))} · ` : ""}${m.hidden || m.visibility === "private" ? "Keeps their birds private" : m.visibility === "public" ? "Birds visible to anyone with the link" : "Birds visible to friends"}</p>
         ${b ? `<div class="mem-stats"><span><b>${b.species}</b>species</span><span><b>${b.places}</b>places</span><span><b>${b.rows}</b>sightings</span><span><b>${esc(ago(b.updated))}</b>last upload</span></div>
-          <div id="mem-more" class="mem-more"><p class="hint">Loading ${mine ? "your" : "their"} birds…</p></div>`
+          <div id="mem-more" class="mem-more"><p class="hint">${birbLoad(`Loading ${mine ? "your" : "their"} birds…`)}</p></div>`
           : `<p class="sub" style="margin-top:12px">${m.hidden ? `${esc(nameOf(m))} keeps their birds to themselves for now.` : `${mine ? "You haven't" : `${esc(nameOf(m))} hasn't`} added any birds yet.`}</p>`}
         ${b ? `<div class="mem-acts"><button type="button" class="primary" data-show-u="${esc(m.u)}">${mine ? "Show my birds" : `See ${esc(nameOf(m))}'s birds`}</button></div>` : ""}
         ${me && !mine ? `<button type="button" class="mem-unfriend" data-unfriend="${esc(m.u)}">Remove ${esc(nameOf(m))} as a friend</button>` : ""}
