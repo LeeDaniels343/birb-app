@@ -1118,11 +1118,6 @@ body.world-on #crumbs, body.world-on #map-tools, body.world-on #legend, body.wor
 .replay-bars { display: flex; align-items: stretch; gap: 1px; height: 22px; padding: 0 8px; margin-bottom: -2px; }
 .replay-bars i { flex: 1; min-width: 0; cursor: pointer; border-radius: 1.5px 1.5px 0 0; --c: color-mix(in srgb, var(--accent) 58%, transparent);
   background: linear-gradient(to top, var(--c) var(--h, 1px), transparent var(--h, 1px)); }
-/* each bar takes its season's colour: winter blue, spring green, summer gold, autumn amber */
-.replay-bars i.s0 { --c: color-mix(in srgb, #6ea7d8 78%, transparent); }
-.replay-bars i.s1 { --c: color-mix(in srgb, #6cbd68 78%, transparent); }
-.replay-bars i.s2 { --c: color-mix(in srgb, #e2b543 82%, transparent); }
-.replay-bars i.s3 { --c: color-mix(in srgb, #df8a45 80%, transparent); }
 .replay-bars i.z { --c: var(--line); cursor: default; }
 .replay-bars i.top { --c: var(--hot); }
 .replay-bars i.off { opacity: .3; }
@@ -2520,7 +2515,6 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 let staticLayers = [], animOn = false;
 /* tiles rise up out of the map when a new set first appears (a new zoom level, 3D switched on, someone else's birds) */
 let riseKey = "", riseT0 = 0, riseRaf = 0;
-const FRESH_DAYS = 10;
 const VIZ_T0 = performance.now();
 const REDUCE_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const vizAnimated = () => !LITE && viewState.zoom >= MODEL_ZOOM && viz.clusters.length > 0 && !REDUCE_MOTION;
@@ -2860,7 +2854,7 @@ function aggregate(rows, key = areaKey()) {
     const k = typeof key === "function" ? key(d) : d[key];
     if (k == null) continue;
     if (!m.has(k)) m.set(k, { sp: new Map(), dates: new Set(), first: new Map(), last: "" });
-    const a = m.get(k); a.dates.add(d.date); if (d.date > a.last) a.last = d.date; if (d.date && (!a.f0 || d.date < a.f0)) a.f0 = d.date;
+    const a = m.get(k); a.dates.add(d.date); if (d.date > a.last) a.last = d.date;
     const f0 = a.first.get(d.name); if (!f0 || d.date < f0.date) a.first.set(d.name, { date: d.date, sci: d.sci, fam: d.family });
     if (!a.sp.has(d.name)) a.sp.set(d.name, new Set());
     a.sp.get(d.name).add(d.date + "|" + d.locId);
@@ -4083,17 +4077,12 @@ function layers() {
   const riseK = REDUCE_MOTION || LITE || !tilted || wardZone ? 1 : Math.min(1, (performance.now() - riseT0) / 750), rise = 1 - (1 - riseK) ** 3;
   if (riseK < 1 && !riseRaf) riseRaf = requestAnimationFrame(() => { riseRaf = 0; pushLayers(); });
   const slabH = riseK < 1 ? (f) => slabH0(f) * rise : slabH0;
-  /* places you first birded in the last few days glow softly */
-  const freshFrom = new Date(Date.now() - FRESH_DAYS * 864e5).toISOString().slice(0, 10);
-  const freshAgg = wardZone ? aggW : wardLevel ? null : agg;
-  const isFresh = (f) => { const a = freshAgg && freshAgg.get(fkey(f)); return !!(a && a.f0 && a.f0 >= freshFrom && fkey(f) !== state.area); };
+
   const slabCol = euClose
     ? baseCol
     : wardZone
     ? (f) => { const a = aggW.get(fkey(f)); if (fkey(f) === state.area) return [201, 90, 36]; return a ? ramp(maxW === 1 ? 0.6 : (a.n - 1) / (maxW - 1)) : f.properties && f.properties.country === "IE" ? S.slabIE : S.slab; }
     : slabColour;
-  const slabColF = euClose ? slabCol : (f) => { const c = slabCol(f); if (!isFresh(f)) return c; return [Math.round(c[0] + (255 - c[0]) * 0.32), Math.round(c[1] + (206 - c[1]) * 0.32), Math.round(c[2] + (120 - c[2]) * 0.32)]; };
-  const freshFC = sculpt && !euClose ? { type: "FeatureCollection", features: slabFC.features.filter(isFresh) } : null;
   /* each of your spots as a pillar, as tall as the number of different birds heard there */
   const spotBars = euClose ? (groups || []).map((g) => ({ g, n: new Set(g.items.map((d) => d.name)).size, x: g.lng, y: g.lat })) : [];
   const maxSp = Math.max(1, ...spotBars.map((b) => b.n));
@@ -4143,13 +4132,13 @@ function layers() {
       id: "areas-sculpt-" + slabLevel, data: slabFC,
       extruded: true, wireframe: false, filled: true, stroked: false, pickable: true,
       autoHighlight: true, highlightColor: themeName === "night" ? [98, 186, 216, 120] : [29, 107, 134, 90],
-      getElevation: slabH, getFillColor: slabColF, opacity: fade,
+      getElevation: slabH, getFillColor: slabCol, opacity: fade,
       material: { ambient: 0.66, diffuse: 0.5, shininess: 12, specularColor: [25, 28, 30] },
       onClick: ({ object }) => object && !wardLevel && pickArea(fkey(object), slabLevel),
       pickable: !wardLevel,
       onHover: () => {},
       transitions: riseK < 1 ? {} : { getElevation: 600 },
-      updateTriggers: { getElevation: [sculptSig, riseK < 1 ? Math.round(rise * 60) : 60], getFillColor: [sculptSig, freshFrom] },
+      updateTriggers: { getElevation: [sculptSig, riseK < 1 ? Math.round(rise * 60) : 60], getFillColor: sculptSig },
     }),
     spotBars.length && new deck.ColumnLayer({
       id: "spot-pillars", data: spotBars, diskResolution: 6, extruded: true, pickable: true,
@@ -4179,12 +4168,6 @@ function layers() {
       transitions: riseK < 1 ? {} : { getElevation: 600 },
       updateTriggers: { getElevation: [sig, tilted, riseK < 1 ? Math.round(rise * 60) : 60], getFillColor: sig },
     }),
-    /* a soft gold glow round the top of each new place: a wide faint line under a thin bright one */
-    ...(freshFC && freshFC.features.length && riseK >= 1 ? [[9, 70], [3, 230]].map(([w, a], i) => new deck.PathLayer({
-      id: "fresh-glow-" + i, data: topOutlines(freshFC, slabH, "fresh" + sculptSig + slabLevel + freshFrom),
-      getPath: (p) => p, getColor: [255, 200, 92, Math.round(a * fade)], widthUnits: "pixels", getWidth: w, jointRounded: true, capRounded: true,
-      parameters: { depthTest: true }, updateTriggers: { getColor: fade },
-    })) : []),
     sculpt && riseK >= 1 && new deck.PathLayer({
       id: "sculpt-edges", data: topOutlines(slabFC, slabH, sculptSig + slabLevel),
       getPath: (p) => p, getColor: [...S.edge, Math.round(255 * fade)], widthUnits: "pixels", getWidth: wardZone ? 0.6 : 0.7,
@@ -5665,9 +5648,8 @@ function buildReplayBars() {
     return { a, b: b - 1, v, day };
   });
   const max = Math.max(1, ...replayBins.map((x) => x.v)), top = replayBins.findIndex((x) => x.v === max);
-  const season = (d) => [0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 0][+d.slice(5, 7) - 1];
   el.innerHTML = replayBins.map((x, i) => x.v
-    ? `<i class="s${season(x.day)}${i === top ? " top" : ""}" style="--h:${Math.round(3 + Math.sqrt(x.v / max) * 19)}px" title="${esc(fmtDate(x.day))} · ${x.v} species"></i>`
+    ? `<i class="${i === top ? "top" : ""}" style="--h:${Math.round(3 + Math.sqrt(x.v / max) * 19)}px" title="${esc(fmtDate(x.day))} · ${x.v} species"></i>`
     : `<i class="z"></i>`).join("");
   paintReplayBars();
 }
