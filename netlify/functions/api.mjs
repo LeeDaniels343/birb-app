@@ -47,12 +47,31 @@ function adminCodeOk(c) {
   if (cfg && cfg.INVITE_CODE) return c === cfg.INVITE_CODE.toUpperCase();
   return sha(c) === DEFAULTS.INVITE_HASH;
 }
+/* public codes: one code Lee can post somewhere public (a Reddit thread, say). Each has an on/off switch and a cap on
+   how many people can join with it, both set from Admin. Joining with one makes you friends with Lee only. */
+const PUBLIC_DEFAULT = { "BIRB-REDDIT": { on: true, cap: 50, used: 0 } };
+const pubCodes = () => {
+  const out = {}, saved = (cfg && cfg.PUBLIC) || {};
+  for (const k of new Set([...Object.keys(PUBLIC_DEFAULT), ...Object.keys(saved)])) out[k] = { ...PUBLIC_DEFAULT[k], ...saved[k] };
+  return out;
+};
+async function savePub(code, fn) {
+  const c = (await store().get("config/settings", { type: "json" })) || {};
+  const all = { ...pubCodes(), ...(c.PUBLIC || {}) };
+  const cur = { on: true, cap: 50, used: 0, ...(PUBLIC_DEFAULT[code] || {}), ...(all[code] || {}) };
+  fn(cur); c.PUBLIC = { ...(c.PUBLIC || {}), [code]: cur };
+  await store().setJSON("config/settings", c); cfg = c;
+  return cur;
+}
+const PUB_SHUT = { off: "Sign-ups with this code are paused for now. Check back soon.", full: "This code has had all its places taken for now. Check back soon, as more will open." };
 /* returns who the code belongs to: a member's personal code makes you friends with them; the admin's code with the admin */
 async function inviteFrom(code) {
   const c = String(code || "").trim().toUpperCase();
   if (!c || !/^[A-Z0-9-]{4,32}$/.test(c)) return null;
   const to = await store().get(`invites/${c}`, { type: "text" });
   if (to) { const by = await findUser(to); if (by && by.invite === c) return { by: by.u }; }
+  const pc = pubCodes()[c];
+  if (pc) return !pc.on ? { shut: PUB_SHUT.off } : (pc.used || 0) >= pc.cap ? { shut: PUB_SHUT.full } : { by: env("ADMIN_USER").toLowerCase(), pub: c };
   if (adminCodeOk(c)) return { by: env("ADMIN_USER").toLowerCase() };
   return null;
 }
@@ -104,7 +123,7 @@ const tokenFor = (user) => sign({ u: user.u, v: user.v || 1, exp: Date.now() + S
 
 /* ---------- users ---------- */
 const USERNAME = /^[a-z0-9_-]{2,20}$/;
-const RESERVED = new Set(["admin", "api", "birb", "root", "flock", "me", "null", "undefined", "everyone", "all"]);
+const RESERVED = new Set(["admin", "api", "birb", "root", "flock", "me", "null", "undefined", "everyone", "all", "sample-birder", "sample"]);
 const getUser = async (u) => (u && USERNAME.test(u) ? store().get(`users/${u}`, { type: "json" }) : null);
 /* Safe saves. Two requests can touch the same record at once (two people joining with Lee's code, or a friend accepting
    while you upload). A plain save lets the last one win and quietly drops the other's change. So every save reads the
@@ -538,11 +557,13 @@ export default async (req, context) => {
       const u = String(b.username || "").trim().toLowerCase();
       const inv = await inviteFrom(b.invite);
       if (!inv) return fail(403, "That invite code isn't right. Check it with whoever sent it.");
+      if (inv.shut) return fail(403, inv.shut);
       if (!USERNAME.test(u) || RESERVED.has(u)) return fail(400, "Usernames are 2 to 20 letters, numbers, - or _.");
       if (String(b.passcode || "").length < 6) return fail(400, "Passcodes need at least 6 characters.");
       if (await getUser(u)) return fail(409, "That username is taken. Try another.");
       const salt = crypto.randomBytes(16).toString("base64");
       const user = { u, name: String(b.name || u).slice(0, 40), salt, hash: hashPass(String(b.passcode), salt), v: 1, joined: new Date().toISOString(), visibility: isAdmin(u) ? "public" : "friends", avatar: cleanAvatar(b.avatar), fails: 0, lockUntil: 0, friends: [], reqIn: [], reqOut: [], invitedBy: inv.by, suggest: b.suggest !== false };
+      if (inv.pub) user.via = inv.pub;
       await store().delete(`aliases/${u}`);
       /* the person who invited you, plus Lee, who starts as everyone's friend (you can remove him) */
       const recovery = setPhrase(user);
@@ -551,6 +572,7 @@ export default async (req, context) => {
       const others = (await Promise.all(firsts.map(findUser))).filter(Boolean);
       for (const o of others) linkSide(user, o.u);
       if (!(await createUser(user))) return fail(409, "That username is taken. Try another.");
+      if (inv.pub) await savePub(inv.pub, (p) => { p.used = (p.used || 0) + 1; });
       for (const o of others) { await editUser(o.u, (x) => linkSide(x, user.u)); told.push(o.u); }
       for (const t of told) await notify(t, { kind: "joined", by: mini(user), viaYou: t === inv.by });
       await ensureInvite(user);
@@ -560,9 +582,10 @@ export default async (req, context) => {
     /* who an invite link is from, so the welcome card can say so; shows only their name and bird */
     if (path === "invite" && m === "GET") {
       const inv = await inviteFrom(url.searchParams.get("code"));
-      const by = inv && (await findUser(inv.by));
+      if (inv && inv.shut) return fail(410, inv.shut);
+      const by = inv && inv.by && (await findUser(inv.by));
       if (!by) return fail(404, "That invite link isn't working any more. Ask your friend for a new one.");
-      return json({ by: mini(by) });
+      return json({ by: mini(by), pub: !!inv.pub });
     }
 
     if (path === "login" && m === "POST") {
@@ -942,7 +965,8 @@ export default async (req, context) => {
       if (!me || !isAdmin(me.u)) return fail(404, "Not found.");
       if (path === "admin/users" && m === "GET") {
         const users = await allUsers();
-        return json({ users: users.map((x) => ({ ...card(x, me), birds: x.birds || null, joined: x.joined, locked: x.lockUntil > Date.now(), friend: isFriend(me, x), invitedBy: x.invitedBy || null, friendCount: (x.friends || []).length, suggest: typeof x.suggest === "boolean" ? x.suggest : null })), invite: envRaw("INVITE_CODE") || cfg.INVITE_CODE || "" });
+        return json({ users: users.map((x) => ({ ...card(x, me), birds: x.birds || null, joined: x.joined, locked: x.lockUntil > Date.now(), friend: isFriend(me, x), invitedBy: x.invitedBy || null, friendCount: (x.friends || []).length, suggest: typeof x.suggest === "boolean" ? x.suggest : null, via: x.via || null })), invite: envRaw("INVITE_CODE") || cfg.INVITE_CODE || "",
+          codes: Object.entries(pubCodes()).map(([code, p]) => ({ code, on: !!p.on, cap: p.cap, used: p.used || 0, here: users.filter((x) => x.via === code).length })) });
       }
       if (path === "admin/introduce" && m === "POST") {
         const b = await jsonBody(req);
@@ -970,6 +994,15 @@ export default async (req, context) => {
         const out = [];
         for (let i = 0; i < 14; i++) { const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); const day = await store().get(`reports/${d}`, { type: "json" }); if (day) out.push(...day); }
         return json({ reports: out.sort((a, b) => (a.t < b.t ? 1 : -1)) });
+      }
+      if (path === "admin/code" && m === "POST") {
+        const b = await jsonBody(req);
+        const code = String(b.code || "").trim().toUpperCase();
+        if (!pubCodes()[code]) return fail(404, "No such public code.");
+        const cap = b.cap === undefined ? null : Math.round(Number(b.cap));
+        if (cap !== null && !(cap >= 0 && cap <= 10000)) return fail(400, "The cap is a number from 0 to 10,000.");
+        const p = await savePub(code, (x) => { if (typeof b.on === "boolean") x.on = b.on; if (cap !== null) x.cap = cap; });
+        return json({ code, ...p });
       }
       if (path === "admin/invite" && m === "POST") {
         const b = await jsonBody(req);
