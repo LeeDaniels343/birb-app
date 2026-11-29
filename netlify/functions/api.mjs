@@ -543,6 +543,12 @@ async function audit(fix) {
   return { people: users.length, withBirds: users.filter((x) => x.birds).length, checks, info, fixed: fix };
 }
 
+/* a deleted account takes its feedback with it */
+async function dropFeedback(u) {
+  const all = await store().get("feedback/all", { type: "json" });
+  if (all && all.some((x) => x.u === u)) await store().setJSON("feedback/all", all.filter((x) => x.u !== u));
+}
+
 /* ---------- routes ---------- */
 export default async (req, context) => {
   whichSite(req, context);
@@ -562,7 +568,7 @@ export default async (req, context) => {
       if (String(b.passcode || "").length < 6) return fail(400, "Passcodes need at least 6 characters.");
       if (await getUser(u)) return fail(409, "That username is taken. Try another.");
       const salt = crypto.randomBytes(16).toString("base64");
-      const user = { u, name: String(b.name || u).slice(0, 40), salt, hash: hashPass(String(b.passcode), salt), v: 1, joined: new Date().toISOString(), visibility: isAdmin(u) ? "public" : "friends", avatar: cleanAvatar(b.avatar), fails: 0, lockUntil: 0, friends: [], reqIn: [], reqOut: [], invitedBy: inv.by, suggest: b.suggest !== false };
+      const user = { u, name: String(b.name || u).slice(0, 40), salt, hash: hashPass(String(b.passcode), salt), v: 1, joined: new Date().toISOString(), visibility: isAdmin(u) ? "public" : "friends", avatar: cleanAvatar(b.avatar), fails: 0, lockUntil: 0, friends: [], reqIn: [], reqOut: [], invitedBy: inv.by, suggest: b.suggest === true };
       if (inv.pub) user.via = inv.pub;
       await store().delete(`aliases/${u}`);
       /* the person who invited you, plus Lee, who starts as everyone's friend (you can remove him) */
@@ -645,6 +651,7 @@ export default async (req, context) => {
         if (hashPass(String(b.passcode || ""), me.salt) !== me.hash) { await failTry(me); return fail(401, "That passcode isn't right."); }
         if (isAdmin(me.u)) return fail(400, "You're the admin, so your account can't be deleted from here.");
         await store().delete(`csv/${me.u}`); await store().delete(`undo/${me.u}`); await store().delete(`users/${me.u}`); await store().delete(`inbox/${me.u}`);
+        await dropFeedback(me.u);
         if (me.invite) await store().delete(`invites/${me.invite}`);
         const { blobs } = await store().list({ prefix: "aliases/" });
         await Promise.all(blobs.map(async (a) => { if ((await store().get(a.key, { type: "text" })) === me.u) await store().delete(a.key); }));
@@ -740,6 +747,8 @@ export default async (req, context) => {
       const { blobs } = await store().list({ prefix: "aliases/" });
       await Promise.all(blobs.map(async (a) => { if ((await store().get(a.key, { type: "text" })) === old) await store().set(a.key, nu); }));
       await store().delete(`csv/${old}`); await store().delete(`undo/${old}`); await store().delete(`users/${old}`);
+      const fb = await store().get("feedback/all", { type: "json" });
+      if (fb && fb.some((x) => x.u === old)) await store().setJSON("feedback/all", fb.map((x) => (x.u === old ? { ...x, u: nu } : x)));
       return json({ token: tokenFor(me), me: publicMe(me) });
     }
 
@@ -848,7 +857,7 @@ export default async (req, context) => {
     /* feedback from members: ideas, problems, anything else; it goes to Lee */
     if (path === "feedback" && m === "POST") {
       if (!me) return fail(401, "Please sign in.");
-      const b = await jsonBody(req), kind = ["idea", "problem", "other"].includes(b.kind) ? b.kind : "other";
+      const b = await jsonBody(req), kind = ["idea", "problem", "privacy", "other"].includes(b.kind) ? b.kind : "other";
       const text = String(b.text || "").trim().slice(0, 1500);
       if (text.length < 3) return fail(400, "Write a few words first.");
       const day = new Date().toISOString().slice(0, 10);
@@ -856,7 +865,9 @@ export default async (req, context) => {
       await editUser(me.u, (x) => { if (!x.fb || x.fb.d !== day) x.fb = { d: day, n: 0 }; if (x.fb.n >= 10) { over = true; return false; } x.fb.n++; });
       if (over) return fail(429, "That's a lot of feedback for one day. Thank you! Try again tomorrow.");
       const item = { id: crypto.randomBytes(6).toString("base64url"), t: new Date().toISOString(), u: me.u, name: me.name || me.u, kind, text, ua: b.device ? String(b.ua || "").slice(0, 220) : "", view: String(b.view || "").slice(0, 30) };
-      await edit("feedback/all", (all) => [item, ...all].slice(0, 300), { init: () => [] });
+      /* feedback is kept for a year, then dropped */
+      const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString();
+      await edit("feedback/all", (all) => [item, ...all.filter((x) => x.t > yearAgo)].slice(0, 300), { init: () => [] });
       const admin = env("ADMIN_USER").toLowerCase();
       if (admin && admin !== me.u) await notify(admin, { kind: "feedback", by: mini(me), fk: kind, text: text.slice(0, 180) });
       return json({ ok: true });
@@ -910,6 +921,9 @@ export default async (req, context) => {
         return json({ owner: ownerU, me: null, members: o && visOf(o) === "public" ? [card(o, null)] : [], requests: { in: [], out: [] } });
       }
       await ensureInvite(me);
+      /* the copy kept for Undo only lasts 30 minutes */
+      const ud = await store().get(`undo/${me.u}`, { type: "json" }).catch(() => null);
+      if (ud && Date.now() - Date.parse(ud.t) > 30 * 60e3) await store().delete(`undo/${me.u}`);
       const load = async (arr) => (await Promise.all((arr || []).map(findUser))).filter(Boolean);
       const [friends, rin, rout] = await Promise.all([load(me.friends), load(me.reqIn), load(me.reqOut)]);
       const members = [card(me, me), ...friends.filter((x) => x.u !== me.u).map((x) => card(x, me))];
@@ -1024,6 +1038,7 @@ export default async (req, context) => {
       if (path === "admin/remove" && m === "POST") {
         if (target.u === me.u) return fail(400, "You can't remove yourself.");
         await store().delete(`csv/${target.u}`); await store().delete(`undo/${target.u}`); await store().delete(`users/${target.u}`); await store().delete(`inbox/${target.u}`);
+        await dropFeedback(target.u);
         if (target.invite) await store().delete(`invites/${target.invite}`);
         await dropEverywhere(target.u);
         return json({ removed: target.u });
